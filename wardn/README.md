@@ -8,6 +8,10 @@ import "github.com/saker-ai/saker-common/wardn"
 
 本 module 不依赖 saker-common 根 module、旧 `warden` IAM、GORM、Casdoor 服务端或数据库驱动。它只依赖 coreos OIDC、go-jose 和 oauth2；不创建第二套身份权威。
 
+## 新应用注册（v0.4）
+
+先使用 [wardn-onboard](onboard/README.md) 注册独立客户端并检查实际匿名登录配置。工具统一写入规范第三方 provider 回调来源，不再由业务仓库手工复制应用字段；管理员凭据只用于运维。
+
 ## 新应用的完整登录流程
 
 服务器初始化一次 `wardn.New(ctx, wardn.Config{...})`。`Issuer` 使用规范地址 `https://wardn.bxf.me/identity`，`DiscoveryURL` 可使用区域应用端点（例如 `/cn/identity/.well-known/<app>/openid-configuration`）。区域 discovery、授权、换码、JWKS 地址的路径可以不同，但必须来自同一 issuer origin；禁止把 `/cn/identity`、`/global/identity` 当成不同身份的 issuer。

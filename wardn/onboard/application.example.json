@@ -1,0 +1,24 @@
+{
+  "issuer": "https://wardn.bxf.me/identity",
+  "region": "cn",
+  "application": "example-app",
+  "template": "peek",
+  "organization": "saker",
+  "client_id": "wardn-example-app",
+  "homepage_url": "https://example-app.example/",
+  "redirect_url": "https://example-app.example/auth/wardn/callback",
+  "redirect_uris": [
+    "https://example-app.example/auth/wardn/callback"
+  ],
+  "grant_types": ["authorization_code"],
+  "required_providers": [
+    "provider-wardn-github",
+    "provider-wardn-feishu",
+    "provider-wardn-resend"
+  ],
+  "required_public_providers": [
+    "provider-wardn-github",
+    "provider-wardn-feishu"
+  ],
+  "display_name": "Example App"
+}
