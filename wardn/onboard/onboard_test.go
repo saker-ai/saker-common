@@ -14,6 +14,7 @@ import (
 )
 
 type fixture struct {
+	rejectManaged                   bool
 	t                               *testing.T
 	mu                              sync.Mutex
 	server                          *httptest.Server
@@ -44,6 +45,10 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	q := r.URL.Query()
 	if strings.Contains(p, "/.well-known/") {
+		if p == "/identity/.well-known/openid-configuration" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"issuer": f.issuer, "wardn_managed_web_registration": !f.rejectManaged})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"issuer": f.issuer, "authorization_endpoint": f.server.URL + "/cn/identity/login/oauth/authorize", "token_endpoint": f.server.URL + "/cn/identity/api/login/oauth/access_token", "jwks_uri": f.server.URL + "/cn/identity/.well-known/jwks", "id_token_signing_alg_values_supported": []string{"RS256"}})
 		return
 	}
@@ -144,15 +149,23 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 		if _, ok := m["executionProfile"]; ok {
 			f.t.Error("execution profile copied")
 		}
-		ps, _ := providers(m)
-		for _, p := range ps {
-			if _, ok := p["provider"]; ok {
-				f.t.Error("nested provider credential copied")
-			}
+		if _, ok := m["clientSecret"]; ok {
+			f.t.Error("client supplied credential")
 		}
-		if str(m, "clientSecret") == str(f.apps["peek"], "clientSecret") {
-			f.t.Error("template secret copied")
+		if _, ok := m["providers"]; ok {
+			f.t.Error("client supplied provider policy")
 		}
+		if !boolean(m, "wardnManagedWeb") {
+			f.t.Error("missing managed registration flag")
+		}
+		m["clientSecret"] = strings.Repeat("a", 64)
+		m["cert"] = "cert-built-in"
+		m["forcedRedirectOrigin"] = f.issuer
+		m["isShared"] = false
+		m["enableGuestSignin"] = false
+		m["enableLinkWithEmail"] = false
+		m["providers"] = []any{map[string]any{"name": githubProvider, "owner": "admin", "canSignIn": true}, map[string]any{"name": "provider-wardn-resend", "owner": "admin", "canSignIn": true}}
+
 		f.writes++
 		f.apps[str(m, "name")] = m
 		reply(w, true)
@@ -229,20 +242,21 @@ func TestCreateIdempotentAndRepair(t *testing.T) {
 		t.Fatal("template changed")
 	}
 }
-func TestRejectDriftAndUnsafeTemplate(t *testing.T) {
+func TestRejectDriftAndOldServer(t *testing.T) {
 	f := newFixture(t)
-	f.mu.Lock()
-	f.apps["peek"]["forcedRedirectOrigin"] = ""
-	f.mu.Unlock()
+	f.rejectManaged = true
 	if _, e := f.run(t, Options{Apply: true}); e == nil {
-		t.Fatal("unsafe template")
+		t.Fatal("legacy server accepted")
 	}
-	f.mu.Lock()
-	f.apps["peek"]["forcedRedirectOrigin"] = f.issuer
-	f.mu.Unlock()
+	if w, _, _, _ := f.stats(); w != 0 {
+		t.Fatal("legacy server write")
+	}
+	f.rejectManaged = false
+	f.apps["peek"]["forcedRedirectOrigin"] = "" // irrelevant: no application template is read
 	if _, e := f.run(t, Options{Apply: true}); e != nil {
 		t.Fatal(e)
 	}
+
 	f.mutate(func(m map[string]any) {
 		m["forcedRedirectOrigin"] = ""
 		m["redirectUris"] = []any{"https://other.example/callback"}

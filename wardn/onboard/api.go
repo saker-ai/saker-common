@@ -112,3 +112,25 @@ func (a *api) get(ctx context.Context, name string) (map[string]any, error) {
 	}
 	return m, nil
 }
+
+// Check capability without an operator cookie before any registration write.
+func (a *api) requireManagedRegistration(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.base+"/.well-known/openid-configuration", nil)
+	if err != nil {
+		return errors.New("onboard: invalid discovery URL")
+	}
+	resp, err := a.http.Do(req)
+	if err != nil {
+		return errors.New("onboard: managed registration discovery failed")
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
+	var m struct {
+		Issuer    string `json:"issuer"`
+		Supported bool   `json:"wardn_managed_web_registration"`
+	}
+	if err != nil || len(raw) > maxResponse || resp.StatusCode != http.StatusOK || json.Unmarshal(raw, &m) != nil || m.Issuer != a.base || !m.Supported {
+		return errors.New("onboard: server does not advertise managed web registration; upgrade Wardn before creating")
+	}
+	return nil
+}

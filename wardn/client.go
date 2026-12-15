@@ -79,6 +79,7 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 	var metadata struct {
 		oidc.ProviderConfig
 		ResponseIssuerRequired bool `json:"authorization_response_iss_parameter_supported"`
+		WardnManagedWebClient  bool `json:"wardn_managed_web_client"`
 	}
 	raw, readErr := io.ReadAll(resp.Body)
 	if _, err := strictObject(raw); readErr != nil || err != nil {
@@ -87,7 +88,16 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 	if json.Unmarshal(raw, &metadata) != nil || metadata.IssuerURL != cfg.Issuer {
 		return nil, ErrLogin
 	}
-	return NewWithMetadata(ctx, cfg, Metadata{Issuer: metadata.IssuerURL, AuthorizationURL: metadata.AuthURL, TokenURL: metadata.TokenURL, JWKSURL: metadata.JWKSURL, UserInfoURL: metadata.UserInfoURL, Algorithms: metadata.Algorithms, ResponseIssuerRequired: metadata.ResponseIssuerRequired})
+	client, err := NewWithMetadata(ctx, cfg, Metadata{Issuer: metadata.IssuerURL, AuthorizationURL: metadata.AuthURL, TokenURL: metadata.TokenURL, JWKSURL: metadata.JWKSURL, UserInfoURL: metadata.UserInfoURL, Algorithms: metadata.Algorithms, ResponseIssuerRequired: metadata.ResponseIssuerRequired})
+	if err != nil {
+		return nil, err
+	}
+	if metadata.WardnManagedWebClient {
+		if err := client.CheckApplication(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return client, nil
 }
 
 // Attempt 只存放于服务端，禁止传给浏览器或写入公开日志。

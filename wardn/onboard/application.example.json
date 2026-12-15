@@ -2,7 +2,6 @@
   "issuer": "https://wardn.bxf.me/identity",
   "region": "cn",
   "application": "example-app",
-  "template": "peek",
   "organization": "saker",
   "client_id": "wardn-example-app",
   "homepage_url": "https://example-app.example/",

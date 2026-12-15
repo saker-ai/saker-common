@@ -8,9 +8,11 @@ import "github.com/saker-ai/saker-common/wardn"
 
 本 module 不依赖 saker-common 根 module、旧 `warden` IAM、GORM、Casdoor 服务端或数据库驱动。它只依赖 coreos OIDC、go-jose 和 oauth2；不创建第二套身份权威。
 
-## 新应用注册（v0.4）
+## 新应用注册
 
-先使用 [wardn-onboard](onboard/README.md) 注册独立客户端并检查实际匿名登录配置。工具统一写入规范第三方 provider 回调来源，不再由业务仓库手工复制应用字段；管理员凭据只用于运维。
+在 Wardn 管理后台新增 Web 应用，填写名称、HTTPS 首页和精确业务回调即可。Wardn 服务端生成独立凭据、选择组织登录 provider 和规范第三方回调。自动化场景可使用管理 API 或可选的 [wardn-onboard](onboard/README.md)；业务服务无需安装工具或持有管理员凭据。
+
+若应用专属 discovery 声明 `wardn_managed_web_client`，`wardn.New` 自动匿名检查客户端、组织、业务回调是否被接受以及规范第三方回调来源。旧应用保持兼容；部署时可使用 `onboard.CheckRuntime` 检查全部回调和所需 provider。
 
 ## 新应用的完整登录流程
 

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/saker-ai/saker-common/wardn"
@@ -130,15 +131,6 @@ func privateApp(m map[string]any) bool {
 	}
 	return true
 }
-func templateValid(s Spec, t map[string]any) error {
-	if t == nil || str(t, "owner") != "admin" || str(t, "name") != s.Template || str(t, "organization") != s.Organization || str(t, "cert") == "" || !privateApp(t) {
-		return errors.New("onboard: template must be a private application in the same organization with a signing certificate")
-	}
-	if str(t, "forcedRedirectOrigin") != s.Issuer {
-		return errors.New("onboard: template provider origin is not canonical")
-	}
-	return required(s, t)
-}
 func verifyApp(s Spec, m map[string]any, ignoreOrigin bool) error {
 	if m == nil || str(m, "owner") != "admin" || str(m, "name") != s.Application || str(m, "organization") != s.Organization || str(m, "clientId") != s.ClientID || !privateApp(m) || str(m, "cert") == "" {
 		return errors.New("onboard: existing application identity or security settings differ")
@@ -164,42 +156,8 @@ func verifyApp(s Spec, m map[string]any, ignoreOrigin bool) error {
 	return required(s, m)
 }
 
-func clone(s Spec, t map[string]any, secret string) (map[string]any, error) {
-	home, _ := url.Parse(s.HomepageURL)
-	callback, _ := url.Parse(s.RedirectURL)
-	if home.Host != callback.Host {
-		return nil, errors.New("onboard: new application homepage and callback origins must match")
-	}
-	if e := templateValid(s, t); e != nil {
-		return nil, e
-	}
-	m := map[string]any{}
-	// Copy only sign-in policy, not template identity, credentials, redirect,
-	// execution/workload enrollment, custom HTML or business authorization.
-	for _, k := range []string{"cert", "tokenFormat", "tokenSigningMethod", "tokenFields", "tokenAttributes", "tokenGroupFormat", "expireInHours", "cookieExpireInHours", "scopes", "enablePassword", "enableSignUp", "disableSelfSignup", "enableSigninSession", "enableAutoSignin", "enableCodeSignin", "signinMethods", "signupItems", "signinItems", "failedSigninLimit", "failedSigninFrozenTime", "codeResendTimeout", "enableWebAuthn"} {
-		if v, ok := t[k]; ok {
-			m[k] = v
-		}
-	}
-	ps, e := providers(t)
-	if e != nil {
-		return nil, e
-	}
-	out := make([]map[string]any, 0, len(ps))
-	for _, p := range ps {
-		item := map[string]any{}
-		for _, k := range []string{"owner", "name", "rule", "canSignIn", "canSignUp", "canUnlink", "bindingRule", "countryCodes", "prompted", "signupGroup"} {
-			if v, ok := p[k]; ok {
-				item[k] = v
-			}
-		}
-		out = append(out, item)
-	}
-	m["providers"] = out
-	for k, v := range map[string]any{"owner": "admin", "name": s.Application, "organization": s.Organization, "displayName": s.DisplayName, "title": s.DisplayName, "homepageUrl": s.HomepageURL, "clientId": s.ClientID, "clientSecret": secret, "redirectUris": s.RedirectURIs, "grantTypes": s.GrantTypes, "forcedRedirectOrigin": s.Issuer, "isShared": false, "enableGuestSignin": false, "enableLinkWithEmail": false} {
-		m[k] = v
-	}
-	return m, nil
+func registrationInput(s Spec) map[string]any {
+	return map[string]any{"owner": "admin", "name": s.Application, "organization": s.Organization, "displayName": s.DisplayName, "homepageUrl": s.HomepageURL, "clientId": s.ClientID, "redirectUris": s.RedirectURIs, "grantTypes": s.GrantTypes, "wardnManagedWeb": true}
 }
 func randomSecret() (string, error) {
 	b := make([]byte, 32)
@@ -210,7 +168,7 @@ func randomSecret() (string, error) {
 }
 
 // Run checks an existing application or creates it from an explicitly selected
-// template. The only repair supported is an empty or regional provider origin.
+// server policy. The only repair supported is an empty or regional provider origin.
 // All other drift is rejected; uncertain writes are never automatically retried.
 func Run(ctx context.Context, spec Spec, op Operator, options Options) (result Result, err error) {
 	s, e := spec.Normalize()
@@ -247,25 +205,15 @@ func Run(ctx context.Context, spec Spec, op Operator, options Options) (result R
 		if !options.Apply {
 			return result, errors.New("onboard: application missing; use apply to create")
 		}
-		if s.Template == s.Application {
-			return result, errors.New("onboard: cannot create from itself")
+		home, _ := url.Parse(s.HomepageURL)
+		callback, _ := url.Parse(s.RedirectURL)
+		if !strings.EqualFold(home.Host, callback.Host) {
+			return result, errors.New("onboard: new application homepage and callback origins must match")
 		}
-		t, e := a.get(ctx, s.Template)
-		if e != nil {
+		if e = newAPI(s.Issuer, transport, false).requireManagedRegistration(ctx); e != nil {
 			return result, e
 		}
-		secret, e := randomSecret()
-		if e != nil {
-			return result, e
-		}
-		input, e := clone(s, t, secret)
-		if e != nil {
-			return result, e
-		}
-		if str(t, "clientSecret") == secret || str(t, "clientId") == s.ClientID {
-			return result, errors.New("onboard: template credential reuse rejected")
-		}
-		if _, e = a.call(ctx, "add-application", input, nil); e != nil {
+		if _, e = a.call(ctx, "add-application", registrationInput(s), nil); e != nil {
 			return result, e
 		}
 		result.Report.Outcome = "created"
@@ -273,9 +221,10 @@ func Run(ctx context.Context, spec Spec, op Operator, options Options) (result R
 		if e != nil {
 			return result, e
 		}
-		if str(m, "clientSecret") != secret {
-			return result, errors.New("onboard: created application readback differs")
+		if !boolean(m, "wardnManagedWeb") || len(str(m, "clientSecret")) != 64 {
+			return result, errors.New("onboard: server-managed registration readback differs")
 		}
+
 	} else if str(m, "forcedRedirectOrigin") != s.Issuer && options.RepairProviderOrigin {
 		if e = verifyApp(s, m, true); e != nil {
 			return result, e

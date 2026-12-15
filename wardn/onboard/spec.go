@@ -24,7 +24,7 @@ type Spec struct {
 	Issuer                  string   `json:"issuer"`
 	Region                  string   `json:"region"`
 	Application             string   `json:"application"`
-	Template                string   `json:"template"`
+	Template                string   `json:"template,omitempty"` // Deprecated: server selects the registration policy.
 	Organization            string   `json:"organization"`
 	ClientID                string   `json:"client_id"`
 	HomepageURL             string   `json:"homepage_url"`
@@ -87,9 +87,9 @@ func (s Spec) Normalize() (Spec, error) {
 	if !ok || issuer.Path != "/identity" || (s.Region != "cn" && s.Region != "global") {
 		return s, errors.New("onboard: canonical HTTPS issuer and cn/global region required")
 	}
-	for _, v := range []string{s.Application, s.Template, s.Organization, s.ClientID} {
+	for _, v := range []string{s.Application, s.Organization, s.ClientID} {
 		if !identifier.MatchString(v) {
-			return s, errors.New("onboard: invalid application/template/organization/client ID")
+			return s, errors.New("onboard: invalid application/organization/client ID")
 		}
 	}
 	if len(s.DisplayName) > 100 || strings.ContainsAny(s.DisplayName, "\r\n\t") {
